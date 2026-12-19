@@ -3,7 +3,6 @@ import numpy as np
 from transformers import AutoTokenizer, AutoModel
 from tqdm.auto import tqdm
 import torch
-import numpy as np
 from transformers import AutoTokenizer, AutoModel
 from tqdm.auto import tqdm
 import io
@@ -11,6 +10,7 @@ import re
 from nltk.tokenize import word_tokenize
 from gensim.models import FastText
 from gensim.test.utils import common_texts
+from gensim.models import KeyedVectors
 
 
 def preparer_sentences_entrainer_fastext(fichier1, fichier2, file_to_save, lang):
@@ -400,3 +400,38 @@ def filter_mutual_nn(
     print("Fichier généré :", output_path)
 
     return retained_words
+
+
+def extract_dictionary_vectors(dico_path, vectors_ar, vectors_fr):
+    """
+    Lit le fichier dico_eval et extrait les vecteurs alignés pour l'arabe et le français.
+
+    Retourne :
+    - words_ar : liste des mots arabes trouvés
+    - vectors_ar_extracted : tableau numpy contenant les vecteurs arabes correspondants
+    - words_fr : liste des mots français trouvés
+    - vectors_fr_extracted : tableau numpy contenant les vecteurs français correspondants
+    """
+    words_ar = []
+    words_fr = []
+    extracted_ar = []
+    extracted_fr = []
+
+    with open(dico_path, 'r', encoding='utf-8') as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            # Séparer le mot arabe et le mot français (suppose un espace ou une tabulation)
+            parts = line.split()
+            if len(parts) == 2:
+                word_ar, word_fr = parts[0], parts[1]
+
+                # Vérifier que les deux mots existent dans nos espaces vectoriels respectifs
+                if word_ar in vectors_ar and word_fr in vectors_fr:
+                    words_ar.append(word_ar)
+                    words_fr.append(word_fr)
+                    extracted_ar.append(vectors_ar.get_vector(word_ar))
+                    extracted_fr.append(vectors_fr.get_vector(word_fr))
+
+    return words_ar, np.array(extracted_ar), words_fr, np.array(extracted_fr)
