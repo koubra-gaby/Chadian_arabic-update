@@ -161,7 +161,7 @@ def train(ar_vecs, fr_vecs, epochs=200, batch_size=512,
 @torch.no_grad()
 def transform_full_space(phi, mapping, all_ar_vecs, chunk=50000):
     phi.eval()
-    X = torch.tensor(all_ar_vecs, dtype=torch.float32)
+    X = torch.tensor(all_ar_vecs.vectors, dtype=torch.float32)
     warped, aligned = [], []
     for i in range(0, len(X), chunk):
         xw = phi(X[i:i+chunk].to(device))
