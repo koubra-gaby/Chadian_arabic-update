@@ -171,7 +171,7 @@ def transform_full_space(phi, mapping, all_ar_vecs, chunk=50000):
     aligned_nump = np.array(aligned)
     print(aligned_nump.shape)
     # 1. Obtenir la dimension des vecteurs (ex: 1024)
-    vector_size = aligned_nump.shape[2]
+    vector_size = aligned_nump.shape[1]
     print(vector_size)
     # 2. Créer un nouvel objet KeyedVectors vide
     aligned_vectors_ar = KeyedVectors(vector_size)
