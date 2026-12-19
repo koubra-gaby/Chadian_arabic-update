@@ -1,7 +1,10 @@
 import torch
+import numpy as np
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, TensorDataset
+from gensim.models import KeyedVectors
+
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 DIM = 1024  # FastText arabe et NLLB français
@@ -63,8 +66,10 @@ class Mapping(nn.Module):
 # 3. Pertes
 # ------------------------------------------------------------------
 def structure_loss(x_warped, y):
+
     """cos(Φ(x_i), Φ(x_j)) ≈ cos(y_i, y_j) pour tout i != j du batch.
     (le cosinus normalise de lui-même : c'est la définition, pas un prétraitement)"""
+    
     xa = F.normalize(x_warped, dim=1)
     yf = F.normalize(y, dim=1)
     S_ar, S_fr = xa @ xa.T, yf @ yf.T
@@ -161,5 +166,18 @@ def transform_full_space(phi, mapping, all_ar_vecs, chunk=50000):
     for i in range(0, len(X), chunk):
         xw = phi(X[i:i+chunk].to(device))
         warped.append(xw.cpu()); aligned.append(mapping(xw).cpu())
-    return torch.cat(warped), torch.cat(aligned)
+
+    # tranformer le liste en vecteurs
+    aligned_nump = np.array(aligned)
+    # 1. Obtenir la dimension des vecteurs (ex: 1024)
+    vector_size = aligned_nump.shape[0]
+    # 2. Créer un nouvel objet KeyedVectors vide
+    aligned_vectors_ar = KeyedVectors(vector_size)
+    # 3. Récupérer la liste de tous les mots de l'espace d'origine
+    words_list = all_ar_vecs.index_to_key
+
+    aligned_vectors_ar.add_vectors(words_list, aligned_nump)
+
+
+    return torch.cat(warped), aligned_vectors_ar
 
