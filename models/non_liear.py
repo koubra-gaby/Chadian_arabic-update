@@ -167,19 +167,24 @@ def transform_full_space(phi, mapping, all_ar_vecs, chunk=50000):
         xw = phi(X[i:i+chunk].to(device))
         warped.append(xw.cpu()); aligned.append(mapping(xw).cpu())
 
-    # tranformer le liste en vecteurs
-    aligned_nump = np.array(aligned)
-    print(aligned_nump.shape)
-    # 1. Obtenir la dimension des vecteurs (ex: 1024)
+    # 1. Concaténer correctement les tenseurs PyTorch pour aplatir la dimension des blocs
+    aligned_tensor = torch.cat(aligned)
+    warped_tensor = torch.cat(warped)
+
+    # 2. Convertir en tableau NumPy (dimension 2D attendue : [36426, 1024])
+    aligned_nump = aligned_tensor.numpy()
+    
+    # 3. Récupérer la vraie dimension des vecteurs (ex: 1024)
     vector_size = aligned_nump.shape[1]
-    print(vector_size)
-    # 2. Créer un nouvel objet KeyedVectors vide
+    
+    # 4. Créer un nouvel objet KeyedVectors vide avec la bonne dimension (1024)
     aligned_vectors_ar = KeyedVectors(vector_size)
-    # 3. Récupérer la liste de tous les mots de l'espace d'origine
+    
+    # 5. Récupérer la liste de tous les mots
     words_list = all_ar_vecs.index_to_key
 
+    # 6. Ajouter les vecteurs de manière sécurisée
     aligned_vectors_ar.add_vectors(words_list, aligned_nump)
 
-
-    return torch.cat(warped), aligned_vectors_ar
+    return warped_tensor, aligned_vectors_ar
 
