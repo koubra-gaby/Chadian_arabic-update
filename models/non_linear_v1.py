@@ -20,14 +20,45 @@ CFG = {
 # ------------------------------------------------------------------
 # 1. Dictionnaire (indices dans les matrices complètes)
 # ------------------------------------------------------------------
-def split_dictionary(ar_idx, fr_idx, val_ratio=0.1, seed=0):
-    ar_idx = torch.as_tensor(ar_idx, dtype=torch.long)
-    fr_idx = torch.as_tensor(fr_idx, dtype=torch.long)
+import numpy as np
+import torch
+
+def split_dictionary(words_ar, vec_ar_extracted, words_fr, vec_fr_extracted,
+                     vectors_ar, vectors_fr,
+                     val_ratio=0.1, seed=0, split_by_arabic_word=True, check=True):
+    """
+    Entrées : les 4 sorties de extract_dictionary_vectors + les KeyedVectors complets.
+    Sorties : (ia_tr, ifr_tr), (ia_val, ifr_val)
+              = indices dans vectors_ar.vectors / vectors_fr.vectors.
+    """
+    assert len(words_ar) == len(words_fr) == len(vec_ar_extracted) == len(vec_fr_extracted)
+
+    # 1. mot -> indice de ligne dans la matrice complète
+    ar_idx = torch.tensor([vectors_ar.key_to_index[w] for w in words_ar], dtype=torch.long)
+    fr_idx = torch.tensor([vectors_fr.key_to_index[w] for w in words_fr], dtype=torch.long)
+
+    # 2. vérification : les indices pointent bien vers les vecteurs extraits
+    if check:
+        assert np.allclose(vectors_ar.vectors[ar_idx.numpy()], vec_ar_extracted, atol=1e-5), \
+            "indices arabes incohérents avec les vecteurs extraits"
+        assert np.allclose(vectors_fr.vectors[fr_idx.numpy()], vec_fr_extracted, atol=1e-5), \
+            "indices français incohérents avec les vecteurs extraits"
+
+    # 3. séparation train / validation
     g = torch.Generator().manual_seed(seed)
-    perm = torch.randperm(len(ar_idx), generator=g)
-    n_val = int(len(perm) * val_ratio)
-    v, t = perm[:n_val], perm[n_val:]
-    return (ar_idx[t], fr_idx[t]), (ar_idx[v], fr_idx[v])
+    if split_by_arabic_word:
+        # on tire au sort des MOTS ARABES uniques : toutes les paires d'un même mot
+        # arabe vont du même côté (évite qu'un mot vu à l'entraînement soit en validation)
+        unique_ar = torch.unique(ar_idx)
+        shuffled = unique_ar[torch.randperm(len(unique_ar), generator=g)]
+        val_words = shuffled[:int(len(shuffled) * val_ratio)]
+        is_val = torch.isin(ar_idx, val_words)
+    else:
+        perm = torch.randperm(len(ar_idx), generator=g)
+        is_val = torch.zeros(len(ar_idx), dtype=torch.bool)
+        is_val[perm[:int(len(perm) * val_ratio)]] = True
+
+    return (ar_idx[~is_val], fr_idx[~is_val]), (ar_idx[is_val], fr_idx[is_val])
 
 # ------------------------------------------------------------------
 # 2. Modèles (inchangés)
@@ -132,13 +163,13 @@ def evaluate_csls(phi, mapping, ar_full, fr_n, ia_val, ifr_val, hub_idx, k=10, c
 # ------------------------------------------------------------------
 # 5. Entraînement
 # ------------------------------------------------------------------
-def train(ar_full, fr_full, dict_ar_idx, dict_fr_idx, cfg=CFG):
+def train(ar_full, fr_full, train_pairs, val_pairs, cfg=CFG):
     ar_full = torch.as_tensor(ar_full, dtype=torch.float32, device=device)
     fr_full = torch.as_tensor(fr_full, dtype=torch.float32, device=device)
     fr_n = F.normalize(fr_full, dim=1)
     Na, Nf = len(ar_full), len(fr_full)
 
-    (ia_tr, ifr_tr), (ia_val, ifr_val) = split_dictionary(dict_ar_idx, dict_fr_idx)
+    (ia_tr, ifr_tr), (ia_val, ifr_val) = train_pairs, val_pairs
     ia_tr, ifr_tr, ia_val, ifr_val = [t.to(device) for t in (ia_tr, ifr_tr, ia_val, ifr_val)]
 
     g = torch.Generator().manual_seed(0)
@@ -334,6 +365,21 @@ def translate_csls(ar_in_fr, fr_full, ar_ids, k=10, topn=5, hub_size=50000):
     cos = q @ Fr.T
     r_q = cos.topk(k, dim=1).values.mean(1, keepdim=True)
     return (2 * cos - r_q - r_fr[None, :]).topk(topn, dim=1).indices.cpu()
+
+
+@torch.no_grad()
+def translate_words(words, ar_in_fr, vectors_ar, vectors_fr, topn=5):
+    """words : liste de mots arabes. Renvoie {mot arabe: [traductions françaises candidates]}."""
+    known = [w for w in words if w in vectors_ar.key_to_index]
+    missing = [w for w in words if w not in vectors_ar.key_to_index]
+    if missing:
+        print("Absents du vocabulaire FastText :", missing)
+
+    ids = [vectors_ar.key_to_index[w] for w in known]            # mot arabe -> indice
+    top = translate_csls(ar_in_fr, vectors_fr.vectors, ids, topn=topn)   # (n, topn) indices français
+
+    return {w: [vectors_fr.index_to_key[j] for j in row.tolist()]    # indice -> mot français
+            for w, row in zip(known, top)}
 
 # ------------------------------------------------------------------
 # Utilisation
