@@ -355,31 +355,43 @@ def transform_full_space(phi, mapping, ar_full, chunk=20000):
     return warped_tensor, aligned_vectors_ar
 
 @torch.no_grad()
-def translate_csls(ar_in_fr, fr_full, ar_ids, k=10, topn=5, hub_size=50000):
-    """Traductions candidates (indices français) pour les mots arabes ar_ids."""
-    A = F.normalize(ar_in_fr.to(device), dim=1)
-    Fr = F.normalize(torch.as_tensor(fr_full, dtype=torch.float32, device=device), dim=1)
-    hub = torch.randperm(len(A))[:hub_size].to(device)
-    r_fr = mean_topk_sim(Fr, A[hub], k)
-    q = A[torch.as_tensor(ar_ids, device=device)]
-    cos = q @ Fr.T
-    r_q = cos.topk(k, dim=1).values.mean(1, keepdim=True)
-    return (2 * cos - r_q - r_fr[None, :]).topk(topn, dim=1).indices.cpu()
+def build_csls_index(ar_in_fr, vectors_fr, k=10, hub_size=50000, seed=0):
+    """Prépare ce qui est coûteux, une seule fois :
+    - vecteurs arabes projetés et français, normalisés
+    - hubness r_fr de chaque mot français (CSLS)
+    ar_in_fr   : KeyedVectors (sortie de transform_full_space)
+    vectors_fr : KeyedVectors français (NLLB)"""
+    A = F.normalize(torch.as_tensor(ar_in_fr.vectors, dtype=torch.float32, device=device), dim=1)
+    Fr = F.normalize(torch.as_tensor(vectors_fr.vectors, dtype=torch.float32, device=device), dim=1)
 
+    g = torch.Generator().manual_seed(seed)                    # échantillon reproductible
+    hub = torch.randperm(len(A), generator=g)[:hub_size].to(device)
+    r_fr = mean_topk_sim(Fr, A[hub], k)                        # (Nf,) hubness des mots français
+    return {"A": A, "Fr": Fr, "r_fr": r_fr, "k": k}
 
 @torch.no_grad()
-def translate_words(words, ar_in_fr, vectors_ar, vectors_fr, topn=5):
-    """words : liste de mots arabes. Renvoie {mot arabe: [traductions françaises candidates]}."""
-    known = [w for w in words if w in vectors_ar.key_to_index]
-    missing = [w for w in words if w not in vectors_ar.key_to_index]
+def translate_csls(words, index, ar_in_fr, vectors_fr, topn=5, chunk=2048):
+    """words : liste de mots arabes.
+    Renvoie {mot arabe: [(mot français, score CSLS), ...]} du meilleur au moins bon."""
+    A, Fr, r_fr, k = index["A"], index["Fr"], index["r_fr"], index["k"]
+
+    known = [w for w in words if w in ar_in_fr.key_to_index]
+    missing = [w for w in words if w not in ar_in_fr.key_to_index]
     if missing:
-        print("Absents du vocabulaire FastText :", missing)
+        print("Absents du vocabulaire arabe :", missing)
 
-    ids = [vectors_ar.key_to_index[w] for w in known]            # mot arabe -> indice
-    top = translate_csls(ar_in_fr, vectors_fr.vectors, ids, topn=topn)   # (n, topn) indices français
-
-    return {w: [vectors_fr.index_to_key[j] for j in row.tolist()]    # indice -> mot français
-            for w, row in zip(known, top)}
+    out = {}
+    for s in range(0, len(known), chunk):
+        batch = known[s:s + chunk]
+        ids = torch.tensor([ar_in_fr.key_to_index[w] for w in batch], device=device)
+        cos = A[ids] @ Fr.T                                         # (b, Nf)
+        r_q = cos.topk(k, dim=1).values.mean(1, keepdim=True)       # hubness du mot arabe
+        csls = 2 * cos - r_q - r_fr[None, :]
+        vals, top = csls.topk(topn, dim=1)
+        for w, v_row, t_row in zip(batch, vals.cpu(), top.cpu()):
+            out[w] = [(vectors_fr.index_to_key[j], round(sc, 3))
+                      for j, sc in zip(t_row.tolist(), v_row.tolist())]
+    return out
 
 # ------------------------------------------------------------------
 # Utilisation
